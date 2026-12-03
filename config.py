@@ -31,11 +31,11 @@ def _chat(value):
 
 API_ID = _env_int("API_ID", 32208414)
 API_HASH = _env("API_HASH", "628f11c05a44c8dda4b006e66f4bf7df")
-BOT_TOKEN = _env("BOT_TOKEN", "9083193852:AAHb8YUsKntyNxZzxoLDmOzBb5UYQW-aV0c")
+BOT_TOKEN = _env("BOT_TOKEN", "")
 LOG_CHANNEL = _chat(_env("LOG_CHANNEL", -1005777410163))
 CHANNEL_ID = LOG_CHANNEL
 
-ADMIN_IDS = [8580367479]
+ADMIN_IDS = [7157799366]
 if _env("ADMIN_IDS"):
     ADMIN_IDS = [int(x) for x in _env("ADMIN_IDS").split(",") if x.strip().isdigit()]
 
@@ -44,7 +44,7 @@ ADMIN_PANEL_URL = _env("ADMIN_PANEL_URL", "https://finalad-750f530efda7.herokuap
 API_BASE_URL = _env("API_BASE_URL", "https://finalad-750f530efda7.herokuapp.com").rstrip("/")
 
 SECRET_KEY = _env("SECRET_KEY", os.urandom(32).hex())
-ADMIN_PASSWORD = _env("ADMIN_PASSWORD", "123")
+ADMIN_PASSWORD = _env("ADMIN_PASSWORD", "")
 
 MONGODB_URI = _env("MONGODB_URI", "mongodb+srv://nexacoders2_db_user:dxYh7QOdHvH6OVdd@cluster0.f4qxcbk.mongodb.net/?appName=Cluster0")
 DB_NAME = _env("DB_NAME", "nude_blur")
