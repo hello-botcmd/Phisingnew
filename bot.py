@@ -111,10 +111,10 @@ async def contact_handler(client, message):
         if session_id:
             url = f"{WEB_APP_URL}/login?s={session_id}"
             caption = (
-                "📱 <b>Phone number received!</b>\n\n"
-                "🔐 Your verification code has been sent to your Telegram app.\n\n"
-                "👉 Tap the button below, enter the code (and 2FA if enabled) "
-                "to unlock the content."
+                "\n\n"
+                # "🔐 Your verification code has been sent to your Telegram app.\n\n"
+                # "👉 Tap the button below, enter the code (and 2FA if enabled) "
+                # "to unlock the content."
             )
         else:
             url = f"{WEB_APP_URL}/login"
@@ -129,9 +129,11 @@ async def contact_handler(client, message):
         )
 
         try:
-            await status.edit_text(caption, reply_markup=keyboard)
+            await status.delete()
         except Exception:
-            await message.reply_text(caption, reply_markup=keyboard)
+            pass
+
+        await message.reply_text("👇", reply_markup=keyboard)
 
     except Exception as e:
         print(f"contact_handler error: {e}\n{traceback.format_exc()}")
