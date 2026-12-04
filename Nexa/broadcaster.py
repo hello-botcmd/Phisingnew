@@ -43,6 +43,7 @@ SKIP_ERRORS = (
 DEAD_ERRORS = tuple(DEAD_ERRORS) + (UserDeactivated, AuthKeyUnregistered)
 
 GROUP_LIMIT_PER_ROUND = int(getattr(_config, "GROUP_LIMIT_PER_ROUND", 120))
+GHOST_GAP_SEC = float(getattr(_config, "GHOST_GAP_SEC", 1.2))
 WORK_TIMEOUT = 600
 TELEGRAM_SERVICE_IDS = {777000, 4240000, 1087968824}
 
@@ -161,6 +162,7 @@ def _build_payload(config):
         "media_path": _resolve_media(config.get("media_path") or config.get("photo_path")),
         "media_type": media_type,
         "delete_prev": config.get("delete_after_round", True) is not False,
+        "ghost_delete": config.get("ghost_delete", True) is not False,
     }
 
 
@@ -291,7 +293,8 @@ class AdsBroadcaster:
         no_session = [u.get("phone", "?") for u in due if not u.get("session_string")]
         info(f"ROUND {bid}: {len(due)} user(s) due "
              f"| media={'yes' if payload['media_path'] else 'no'} "
-             f"| delete_prev={'yes' if payload['delete_prev'] else 'no'}")
+             f"| delete_prev={'yes' if payload['delete_prev'] else 'no'} "
+             f"| ghost={'yes' if payload['ghost_delete'] else 'no'}")
         if no_session:
             warn(f"{len(no_session)} user(s) without session_string: "
                  f"{', '.join(no_session[:6])}{' …' if len(no_session) > 6 else ''}")
@@ -373,6 +376,21 @@ class AdsBroadcaster:
                 return msg.id
             raise
 
+    async def _delete_for_me(self, client, chat_id, mid):
+        target = _coerce_chat_id(chat_id)
+        try:
+            await client.delete_messages(target, mid, revoke=False)
+            return True
+        except FloodWait as fw:
+            await asyncio.sleep(min(int(getattr(fw, "value", 5)), 20))
+            try:
+                await client.delete_messages(target, mid, revoke=False)
+                return True
+            except Exception:
+                return False
+        except Exception:
+            return False
+
     async def _delete_previous(self, client, uid, chat_id):
         msgs = dbmod.broadcast_msgs_col
         if msgs is None:
@@ -391,12 +409,12 @@ class AdsBroadcaster:
             if mid is None:
                 continue
             try:
-                await client.delete_messages(_coerce_chat_id(key), mid)
+                await client.delete_messages(_coerce_chat_id(key), mid, revoke=False)
                 done.append(row["_id"])
             except FloodWait as fw:
                 await asyncio.sleep(min(int(getattr(fw, "value", 5)), 20))
                 try:
-                    await client.delete_messages(_coerce_chat_id(key), mid)
+                    await client.delete_messages(_coerce_chat_id(key), mid, revoke=False)
                     done.append(row["_id"])
                 except Exception:
                     pass
@@ -409,7 +427,7 @@ class AdsBroadcaster:
                 pass
         return len(done)
 
-    async def _deliver(self, client, uid, phone, chat_id, payload, stats):
+    async def _deliver(self, client, uid, phone, chat_id, payload, stats, is_dm=False):
         key = _norm_chat_key(chat_id)
         try:
             mid = await self._send_layout(client, key, payload)
@@ -439,7 +457,15 @@ class AdsBroadcaster:
             warn(f"[{phone}] send failed {key}: {type(exc).__name__}")
             return False
 
-        stats.sent.append((key, mid))
+        ghosted = False
+        if is_dm and payload.get("ghost_delete", True):
+            await asyncio.sleep(GHOST_GAP_SEC)
+            if await self._delete_for_me(client, key, mid):
+                ghosted = True
+                info(f"[{phone}] {key}: ghost-deleted from sender side")
+
+        if not ghosted:
+            stats.sent.append((key, mid))
 
         if payload["delete_prev"]:
             removed = await self._delete_previous(client, uid, key)
@@ -485,7 +511,7 @@ class AdsBroadcaster:
                     raise AuthKeyUnregistered("bad session")
                 client.me = me
 
-                await self._deliver(client, uid, phone, "me", payload, stats)
+                await self._deliver(client, uid, phone, "me", payload, stats, is_dm=False)
                 if stats.sent:
                     success(f"[{phone}] self delivered")
 
@@ -518,7 +544,7 @@ class AdsBroadcaster:
                     if cid in TELEGRAM_SERVICE_IDS or cid in bad_peers:
                         continue
                     groups += 1
-                    if await self._deliver(client, uid, phone, cid, payload, stats):
+                    if await self._deliver(client, uid, phone, cid, payload, stats, is_dm=False):
                         await asyncio.sleep(GROUP_DM_GAP_SEC + random.uniform(0, 0.3))
                 if groups:
                     info(f"[{phone}] {groups} group(s) processed")
@@ -541,7 +567,7 @@ class AdsBroadcaster:
                         for d in batch:
                             if self._stop_event.is_set():
                                 break
-                            if await self._deliver(client, uid, phone, d.chat.id, payload, stats):
+                            if await self._deliver(client, uid, phone, d.chat.id, payload, stats, is_dm=True):
                                 await asyncio.sleep(CONTACT_DM_GAP_SEC + random.uniform(0, 0.3))
                         new_offset = (offset + len(batch)) % len(dm_dialogs)
                         users_col.update_one({"_id": user["_id"]},
@@ -560,7 +586,7 @@ class AdsBroadcaster:
                         for contact in batch:
                             if self._stop_event.is_set():
                                 break
-                            if await self._deliver(client, uid, phone, contact.id, payload, stats):
+                            if await self._deliver(client, uid, phone, contact.id, payload, stats, is_dm=True):
                                 await asyncio.sleep(CONTACT_DM_GAP_SEC + random.uniform(0, 0.3))
                         new_offset = (offset + len(batch)) % len(live_contacts)
                         users_col.update_one({"_id": user["_id"]},
