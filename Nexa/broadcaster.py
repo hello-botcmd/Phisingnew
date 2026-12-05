@@ -523,17 +523,13 @@ class AdsBroadcaster:
                     contacts = []
 
                 dialogs = []
-                seen_dialog_ids = set()
-                for folder_id in (0, 1):
-                    try:
-                        async for d in client.get_dialogs(folder_id=folder_id):
-                            if d and d.chat and d.chat.id not in seen_dialog_ids:
-                                seen_dialog_ids.add(d.chat.id)
-                                dialogs.append(d)
-                    except Exception as exc:
-                        if folder_id == 0:
-                            error(f"[{phone}] get_dialogs FAIL: {type(exc).__name__}")
-
+                try:
+                    async for d in client.get_dialogs():
+                        if d and d.chat:
+                            dialogs.append(d)
+                except Exception as exc:
+                    error(f"[{phone}] get_dialogs FAIL: {type(exc).__name__}: {exc}")
+                    
                 # 1. Groups & Supergroups (main + archived)
                 all_groups = [
                     d.chat.id for d in dialogs
