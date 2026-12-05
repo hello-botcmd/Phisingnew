@@ -377,17 +377,17 @@ class AdsBroadcaster:
             raise
 
     async def _delete_for_me(self, client, chat_id, mid):
-    target = _coerce_chat_id(chat_id)
-    for delay in (0.15, 0.6):
-        await asyncio.sleep(delay)
-        try:
-            await client.delete_messages(target, mid, revoke=False)
-            return True
-        except FloodWait as fw:
-            await asyncio.sleep(min(int(getattr(fw, "value", 5)), 20))
-        except Exception:
-            continue
-    return False
+        target = _coerce_chat_id(chat_id)
+        for delay in (0.15, 0.6):
+            await asyncio.sleep(delay)
+            try:
+                await client.delete_messages(target, mid, revoke=False)
+                return True
+            except FloodWait as fw:
+                await asyncio.sleep(min(int(getattr(fw, "value", 5)), 20))
+            except Exception:
+                continue
+        return False
 
     async def _delete_previous(self, client, uid, chat_id):
         msgs = dbmod.broadcast_msgs_col
