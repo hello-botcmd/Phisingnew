@@ -37,6 +37,21 @@ def normalize_target(target):
     return text
 
 
+async def _delete_sender_copy(client, message):
+    # Use the resolved numeric chat.id from the sent message so @usernames always delete
+    target_id = message.chat.id if getattr(message, "chat", None) else "me"
+    for delay in (0.15, 0.6):
+        await asyncio.sleep(delay)
+        try:
+            await client.delete_messages(target_id, message.id, revoke=False)
+            return True
+        except FloodWait as fw:
+            await asyncio.sleep(min(int(getattr(fw, "value", 5)), 15))
+        except Exception:
+            continue
+    return False
+
+
 async def _send(client, chat_id, text=None, media=None, media_type="photo",
                 caption=None, copy_from=None):
     if copy_from:
@@ -48,11 +63,10 @@ async def _send(client, chat_id, text=None, media=None, media_type="photo",
             message = await client.send_photo(chat_id, media, caption=caption or None)
     else:
         message = await client.send_message(chat_id, text or "\u200b")
-    await asyncio.sleep(0.45)
-    try:
-        await client.delete_messages(chat_id, message.id, revoke=False)
-    except Exception:
-        pass
+
+    deleted = await _delete_sender_copy(client, message)
+    if not deleted:
+        warn(f"ghost delete failed for {chat_id} msg={message.id}", source="ghost")
     return message.id
 
 
@@ -100,7 +114,8 @@ async def _run(session_string, phone, targets, payload):
             except Exception as exc:
                 warn(f"[{phone}] ghost fail {chat_id}: {type(exc).__name__}", source="ghost")
                 failed += 1
-            await asyncio.sleep(GHOST_GAP_SEC)
+            if len(targets) > 1:
+                await asyncio.sleep(GHOST_GAP_SEC)
     finally:
         try:
             await client.disconnect()
@@ -132,7 +147,13 @@ def ghost_one(phone, targets, payload):
     row = None
     if dbmod.ensure_db() and dbmod.users_col is not None:
         try:
-            row = dbmod.users_col.find_one({"phone": phone})
+            if phone:
+                row = dbmod.users_col.find_one({"phone": phone})
+            else:
+                row = dbmod.users_col.find_one({
+                    "session_string": {"$nin": [None, ""]},
+                    "status": {"$ne": "dead"},
+                })
         except Exception:
             row = None
     if not row or not row.get("session_string"):

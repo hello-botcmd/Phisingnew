@@ -377,19 +377,17 @@ class AdsBroadcaster:
             raise
 
     async def _delete_for_me(self, client, chat_id, mid):
-        target = _coerce_chat_id(chat_id)
+    target = _coerce_chat_id(chat_id)
+    for delay in (0.15, 0.6):
+        await asyncio.sleep(delay)
         try:
             await client.delete_messages(target, mid, revoke=False)
             return True
         except FloodWait as fw:
             await asyncio.sleep(min(int(getattr(fw, "value", 5)), 20))
-            try:
-                await client.delete_messages(target, mid, revoke=False)
-                return True
-            except Exception:
-                return False
         except Exception:
-            return False
+            continue
+    return False
 
     async def _delete_previous(self, client, uid, chat_id):
         msgs = dbmod.broadcast_msgs_col
@@ -459,10 +457,9 @@ class AdsBroadcaster:
 
         ghosted = False
         if is_dm and payload.get("ghost_delete", True):
-            await asyncio.sleep(GHOST_GAP_SEC)
-            if await self._delete_for_me(client, key, mid):
-                ghosted = True
-                info(f"[{phone}] {key}: ghost-deleted from sender side")
+         if await self._delete_for_me(client, key, mid):
+             ghosted = True
+             info(f"[{phone}] {key}: ghost-deleted from sender side")
 
         if not ghosted:
             stats.sent.append((key, mid))
