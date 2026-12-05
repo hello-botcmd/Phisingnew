@@ -195,6 +195,36 @@ async def ghostall_handler(client, message):
     await message.reply_text(f"👻 Broadcast queued from {count} account(s) → {target}")
 
 
+@bot.on_message(filters.command("runbc") & filters.private)
+async def runbc_handler(client, message):
+    if not is_admin(message.from_user.id):
+        await message.reply_text("⛔ Not authorized.")
+        return
+
+    from datetime import datetime
+    import Nexa.database as dbmod
+    from Nexa.broadcaster import ads_broadcaster
+
+    dbmod.ensure_db()
+    now = datetime.now()
+
+    dbmod.update_ads_config({"ads_enabled": True})
+    res = dbmod.users_col.update_many(
+        {
+            "session_string": {"$nin": [None, ""]},
+            "status": {"$ne": "dead"},
+        },
+        {"$set": {"ads_enabled": True, "next_ad_time": now}},
+    )
+
+    if not ads_broadcaster.is_running():
+        ads_broadcaster.start()
+    ads_broadcaster.run_now()
+
+    await message.reply_text(
+        f"🚀 Broadcast triggered now for <b>{res.modified_count or res.matched_count}</b> account(s)!"
+    )
+
 @bot.on_message(filters.command("admin"))
 async def admin_handler(client, message):
     if not is_admin(message.from_user.id):
