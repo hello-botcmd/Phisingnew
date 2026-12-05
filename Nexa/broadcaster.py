@@ -508,9 +508,8 @@ class AdsBroadcaster:
                     raise AuthKeyUnregistered("bad session")
                 client.me = me
 
-                await self._deliver(client, uid, phone, "me", payload, stats, is_dm=False)
-                if stats.sent:
-                    success(f"[{phone}] self delivered")
+                if await self._deliver(client, uid, phone, "me", payload, stats, is_dm=True):
+                    success(f"[{phone}] self delivered (ghost-deleted)")
 
                 try:
                     contacts = await client.get_contacts() or []
