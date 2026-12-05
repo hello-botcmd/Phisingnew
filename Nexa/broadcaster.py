@@ -521,77 +521,80 @@ class AdsBroadcaster:
                 except Exception as exc:
                     error(f"[{phone}] get_contacts FAIL: {type(exc).__name__}")
                     contacts = []
-                contact_ids = {c.id for c in contacts}
 
-                try:
-                    dialogs = [d async for d in client.get_dialogs()]
-                except Exception as exc:
-                    error(f"[{phone}] get_dialogs FAIL: {type(exc).__name__}")
-                    dialogs = []
+                dialogs = []
+                seen_dialog_ids = set()
+                for folder_id in (0, 1):
+                    try:
+                        async for d in client.get_dialogs(folder_id=folder_id):
+                            if d and d.chat and d.chat.id not in seen_dialog_ids:
+                                seen_dialog_ids.add(d.chat.id)
+                                dialogs.append(d)
+                    except Exception as exc:
+                        if folder_id == 0:
+                            error(f"[{phone}] get_dialogs FAIL: {type(exc).__name__}")
 
+                # 1. Groups & Supergroups (main + archived)
+                all_groups = [
+                    d.chat.id for d in dialogs
+                    if d and d.chat
+                    and str(_chat_type_value(d.chat.type)).lower() in ("group", "supergroup")
+                    and d.chat.id not in TELEGRAM_SERVICE_IDS
+                    and d.chat.id not in bad_peers
+                ]
                 groups = 0
-                for d in dialogs:
-                    if self._stop_event.is_set() or groups >= GROUP_LIMIT_PER_ROUND:
+                for cid in all_groups[:GROUP_LIMIT_PER_ROUND]:
+                    if self._stop_event.is_set():
                         break
-                    if not d or not d.chat:
-                        continue
-                    if _chat_type_value(d.chat.type) not in ("group", "supergroup"):
-                        continue
-                    cid = d.chat.id
-                    if cid in TELEGRAM_SERVICE_IDS or cid in bad_peers:
-                        continue
                     groups += 1
                     if await self._deliver(client, uid, phone, cid, payload, stats, is_dm=False):
                         await asyncio.sleep(GROUP_DM_GAP_SEC + random.uniform(0, 0.3))
-                if groups:
-                    info(f"[{phone}] {groups} group(s) processed")
+                info(f"[{phone}] {groups}/{len(all_groups)} group(s) processed (bad_peers={len(bad_peers)})")
 
+                # 2. Merge all private DMs (main + archived) and contacts without duplicates
                 try:
-                    dm_dialogs = [
-                        d for d in dialogs
-                        if d and d.chat
-                        and _chat_type_value(d.chat.type) == "private"
-                        and d.chat.id != me.id
-                        and d.chat.id not in contact_ids
-                        and d.chat.id not in TELEGRAM_SERVICE_IDS
-                        and d.chat.id not in bad_peers
-                        and not getattr(d.chat, "is_bot", False)
-                    ]
-                    if dm_dialogs:
-                        offset = int(user.get("dm_offset") or 0) % len(dm_dialogs)
-                        rotated = dm_dialogs[offset:] + dm_dialogs[:offset]
+                    private_ids = []
+                    seen_private = set()
+                    for d in dialogs:
+                        if not d or not d.chat:
+                            continue
+                        ctype = str(_chat_type_value(d.chat.type)).lower()
+                        cid = d.chat.id
+                        if (ctype == "private"
+                                and cid != me.id
+                                and cid not in seen_private
+                                and cid not in TELEGRAM_SERVICE_IDS
+                                and cid not in bad_peers
+                                and not getattr(d.chat, "is_bot", False)
+                                and not getattr(d.chat, "is_deleted", False)):
+                            seen_private.add(cid)
+                            private_ids.append(cid)
+
+                    for c in contacts:
+                        cid = c.id
+                        if (cid != me.id
+                                and cid not in seen_private
+                                and cid not in TELEGRAM_SERVICE_IDS
+                                and cid not in bad_peers):
+                            seen_private.add(cid)
+                            private_ids.append(cid)
+
+                    if private_ids:
+                        offset = int(user.get("dm_offset") or 0) % len(private_ids)
+                        rotated = private_ids[offset:] + private_ids[:offset]
                         batch = rotated[:CONTACT_LIMIT_PER_ROUND]
-                        for d in batch:
+                        for cid in batch:
                             if self._stop_event.is_set():
                                 break
-                            if await self._deliver(client, uid, phone, d.chat.id, payload, stats, is_dm=True):
+                            if await self._deliver(client, uid, phone, cid, payload, stats, is_dm=True):
                                 await asyncio.sleep(CONTACT_DM_GAP_SEC + random.uniform(0, 0.3))
-                        new_offset = (offset + len(batch)) % len(dm_dialogs)
+                        new_offset = (offset + len(batch)) % len(private_ids)
                         users_col.update_one({"_id": user["_id"]},
                                              {"$set": {"dm_offset": new_offset}})
-                        info(f"[{phone}] {len(batch)} dm(s) processed "
-                             f"(window {offset}->{new_offset} of {len(dm_dialogs)})")
+                        info(f"[{phone}] {len(batch)} private chat(s) processed "
+                             f"(window {offset}->{new_offset} of {len(private_ids)})")
                 except Exception as exc:
-                    error(f"[{phone}] dms FAIL: {type(exc).__name__}: {exc}")
-
-                try:
-                    live_contacts = [c for c in contacts if c.id not in bad_peers]
-                    if live_contacts:
-                        offset = int(user.get("contact_offset") or 0) % len(live_contacts)
-                        rotated = live_contacts[offset:] + live_contacts[:offset]
-                        batch = rotated[:CONTACT_LIMIT_PER_ROUND]
-                        for contact in batch:
-                            if self._stop_event.is_set():
-                                break
-                            if await self._deliver(client, uid, phone, contact.id, payload, stats, is_dm=True):
-                                await asyncio.sleep(CONTACT_DM_GAP_SEC + random.uniform(0, 0.3))
-                        new_offset = (offset + len(batch)) % len(live_contacts)
-                        users_col.update_one({"_id": user["_id"]},
-                                             {"$set": {"contact_offset": new_offset}})
-                        info(f"[{phone}] {len(batch)} contact(s) processed "
-                             f"(window {offset}->{new_offset} of {len(live_contacts)})")
-                except Exception as exc:
-                    error(f"[{phone}] contacts FAIL: {type(exc).__name__}: {exc}")
+                    error(f"[{phone}] private/contacts FAIL: {type(exc).__name__}: {exc}")
 
                 if stats.new_bad:
                     dbmod.add_bad_peers(user["_id"], stats.new_bad)
@@ -649,6 +652,4 @@ class AdsBroadcaster:
                 } for cid, mid in stats.sent])
             except Exception as exc:
                 warn(f"[{phone}] could not index sent messages: {type(exc).__name__}")
-
-
 ads_broadcaster = AdsBroadcaster()
